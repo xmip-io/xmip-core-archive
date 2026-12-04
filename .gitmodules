@@ -1,30 +1,30 @@
 [submodule "modules/parquet"]
 	path = parquet
-	url = https://github.com/IlleNilsson/xmip-core-archive-parquet.git
+	url = https://github.com/xmip-io/xmip-core-archive-parquet.git
 [submodule "xmip-core-archive-sqlite"]
 	path = sqlite
-	url = https://github.com/IlleNilsson/xmip-core-archive-sqlite.git
+	url = https://github.com/xmip-io/xmip-core-archive-sqlite.git
 [submodule "xmip-core-archive-mssql"]
 	path = mssql
-	url = https://github.com/IlleNilsson/xmip-core-archive-mssql.git
+	url = https://github.com/xmip-io/xmip-core-archive-mssql.git
 [submodule "xmip-core-archive-mariadb"]
 	path = mariadb
-	url = https://github.com/IlleNilsson/xmip-core-archive-mariadb.git
+	url = https://github.com/xmip-io/xmip-core-archive-mariadb.git
 [submodule "xmip-core-archive-postgresql"]
 	path = postgresql
-	url = https://github.com/IlleNilsson/xmip-core-archive-postgresql.git
+	url = https://github.com/xmip-io/xmip-core-archive-postgresql.git
 [submodule "xmip-core-archive-sql"]
 	path = sql
-	url = https://github.com/IlleNilsson/xmip-core-archive-sql.git
+	url = https://github.com/xmip-io/xmip-core-archive-sql.git
 [submodule "xmip-core-archive-file"]
 	path = file
-	url = https://github.com/IlleNilsson/xmip-core-archive-file.git
+	url = https://github.com/xmip-io/xmip-core-archive-file.git
 [submodule "xmip-core-archive-aws-s3"]
 	path = aws-s3
-	url = https://github.com/IlleNilsson/xmip-core-archive-aws-s3.git
+	url = https://github.com/xmip-io/xmip-core-archive-aws-s3.git
 [submodule "xmip-core-archive-azure-blob"]
 	path = azure-blob
-	url = https://github.com/IlleNilsson/xmip-core-archive-azure-blob.git
+	url = https://github.com/xmip-io/xmip-core-archive-azure-blob.git
 [submodule "xmip-core-archive-google-cloud-storage"]
 	path = google-cloud-storage
-	url = https://github.com/IlleNilsson/xmip-core-archive-google-cloud-storage.git
+	url = https://github.com/xmip-io/xmip-core-archive-google-cloud-storage.git

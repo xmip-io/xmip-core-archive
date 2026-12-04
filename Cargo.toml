@@ -3,7 +3,7 @@ name = "xmip-core-archive"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-archive"
+repository = "https://github.com/xmip-io/xmip-core-archive"
 description = "Archival contracts for retained Xmip data, and what every archive technology shares: the item, the receipt, the metadata text, the timestamp, the layout, the file created whole, the directory a receipt names and the checksum."
 
 [lib]
