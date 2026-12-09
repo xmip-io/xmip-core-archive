@@ -17,26 +17,32 @@
 //! (`crate::named`), in words. The identifier is kept as the store keeps
 //! it: as it is in an object key, sanitized in a file name.
 
+use std::borrow::Cow;
+
 use crate::ArchiveError;
 
 /// The first segment under the prefix of every key holding metadata.
 pub const META: &str = ".meta";
 
+/// Whether `c` stays as it is in a file name.
+const fn plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-'
+}
+
 /// One path segment made safe: anything but a plain filename character
 /// becomes an underscore, so `poison-json#3/../x` is one valid file name
-/// and no `..` survives.
+/// and no `..` survives. A segment already safe is answered as it is.
 #[must_use]
-pub fn sanitize(segment: &str) -> String {
-    segment
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+pub fn sanitize(segment: &str) -> Cow<'_, str> {
+    if segment.chars().all(plain) {
+        return Cow::Borrowed(segment);
+    }
+    Cow::Owned(
+        segment
+            .chars()
+            .map(|c| if plain(c) { c } else { '_' })
+            .collect(),
+    )
 }
 
 /// The key for an item's bytes: `<prefix>/<data_type>/<identifier>`, or
@@ -50,7 +56,7 @@ pub fn item_key(
     prefix: &str,
     data_type: &str,
     identifier: &str,
-    segment: impl Fn(&str) -> String,
+    segment: impl Fn(&str) -> Cow<'_, str>,
 ) -> Result<String, ArchiveError> {
     if data_type.starts_with('.') {
         return Err(ArchiveError {
@@ -60,9 +66,15 @@ pub fn item_key(
             ),
         });
     }
-    let data_type = segment(&data_type.replace('/', "_"));
-    let identifier = segment(identifier);
-    Ok(under(prefix, &format!("{data_type}/{identifier}")))
+    let data_type = if data_type.contains('/') {
+        Cow::Owned(data_type.replace('/', "_"))
+    } else {
+        Cow::Borrowed(data_type)
+    };
+    Ok(under(
+        prefix,
+        &[&segment(&data_type), "/", &segment(identifier)],
+    ))
 }
 
 /// The key for the metadata of the item whose bytes are at `key`:
@@ -80,7 +92,7 @@ pub fn meta_of(prefix: &str, key: &str) -> Result<String, ArchiveError> {
     };
     match rest {
         Some(rest) if !rest.is_empty() && !rest.starts_with('.') => {
-            Ok(under(prefix, &format!("{META}/{rest}")))
+            Ok(under(prefix, &[META, "/", rest]))
         }
         _ => Err(ArchiveError {
             message: format!(
@@ -90,27 +102,36 @@ pub fn meta_of(prefix: &str, key: &str) -> Result<String, ArchiveError> {
     }
 }
 
-/// `rest` under `prefix`, its slashes at either end trimmed.
-fn under(prefix: &str, rest: &str) -> String {
-    match prefix.trim_matches('/') {
-        "" => rest.to_string(),
-        prefix => format!("{prefix}/{rest}"),
+/// The parts of `rest` one after another under `prefix`, its slashes at
+/// either end trimmed, written into one string sized for them.
+fn under(prefix: &str, rest: &[&str]) -> String {
+    let prefix = prefix.trim_matches('/');
+    let length = rest.iter().map(|part| part.len()).sum::<usize>();
+    let mut key = String::with_capacity(prefix.len() + 1 + length);
+    if !prefix.is_empty() {
+        key.push_str(prefix);
+        key.push('/');
     }
+    for part in rest {
+        key.push_str(part);
+    }
+    key
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
-    fn kept(text: &str) -> String {
-        text.to_string()
+    fn kept(text: &str) -> Cow<'_, str> {
+        Cow::Borrowed(text)
     }
 
     #[test]
     fn a_segment_is_made_a_safe_file_name() {
         assert_eq!(sanitize("poison-json#3/../x"), "poison-json_3____x");
-        assert_eq!(sanitize("plain-1"), "plain-1");
-        assert_eq!(sanitize(""), "");
+        assert_matches!(sanitize("plain-1"), Cow::Borrowed("plain-1"));
+        assert_matches!(sanitize(""), Cow::Borrowed(""));
     }
 
     #[test]

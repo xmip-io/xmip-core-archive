@@ -21,14 +21,27 @@ pub const PAIR: char = '\u{1e}';
 /// Between a key and its value.
 pub const KV: char = '\u{1f}';
 
-/// The pairs as the one text a store holds.
+/// The pairs as the one text a store holds, written into one string sized
+/// for them.
 #[must_use]
 pub fn encode(pairs: &[(String, String)]) -> String {
-    pairs
+    let separators = PAIR.len_utf8() + KV.len_utf8();
+    let length = pairs
         .iter()
-        .map(|(key, value)| format!("{key}{KV}{value}"))
-        .collect::<Vec<_>>()
-        .join(&PAIR.to_string())
+        .map(|(key, value)| key.len() + value.len() + separators)
+        .sum();
+    let mut text = String::with_capacity(length);
+    for (key, value) in pairs {
+        // Every pair writes its unit separator, so only the first finds
+        // the text empty.
+        if !text.is_empty() {
+            text.push(PAIR);
+        }
+        text.push_str(key);
+        text.push(KV);
+        text.push_str(value);
+    }
+    text
 }
 
 /// The pairs a store's text holds.

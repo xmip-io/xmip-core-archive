@@ -30,7 +30,6 @@
 //! one's id finds the name free.
 
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -74,13 +73,13 @@ pub fn create(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> i
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let first = match SWEPT.locked().entry(directory.to_path_buf()) {
-        Entry::Vacant(first) => {
-            first.insert(false);
-            true
-        }
-        Entry::Occupied(_) => false,
-    };
+    // Asked by the directory borrowed: only a first write owns its path.
+    let mut swept = SWEPT.locked();
+    let first = !swept.contains_key(directory);
+    if first {
+        swept.insert(directory.to_path_buf(), false);
+    }
+    drop(swept);
     if first {
         sweeping(directory);
     }
@@ -109,6 +108,11 @@ pub fn create(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> i
     // Closed by now: a file held on Windows is removed by nobody, its
     // writer included. The name the file was written under goes whatever
     // the link did; where its removal fails, it is left under its mark.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a written name left under its mark is the sweep's to remove: the next \
+                  process's first write into the directory takes it, and the item is whole"
+    )]
     let _ = on_io(|| fs::remove_file(&writing));
     if linked? == Created::Exists {
         return Ok(Created::Exists);
@@ -128,6 +132,11 @@ fn sweep(directory: &Path) {
     for entry in entries.flatten() {
         let marked = entry.file_name().to_str().is_some_and(is_marked);
         if marked && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a file that cannot be removed is left for the next process's sweep, \
+                          as this function's contract says; no write waits on it"
+            )]
             let _ = held::remove_unheld(&entry.path());
         }
     }
@@ -154,9 +163,11 @@ fn sweeping(directory: &Path) {
 
 /// `directory`'s sweep ended, and whoever waits for it told.
 fn ended(directory: &Path) {
-    if let Some(done) = SWEPT.locked().get_mut(directory) {
+    let mut swept = SWEPT.locked();
+    if let Some(done) = swept.get_mut(directory) {
         *done = true;
     }
+    drop(swept);
     ENDED.notify_all();
 }
 
@@ -211,6 +222,7 @@ fn opened(path: &Path) -> io::Result<File> {
 mod tests {
     use super::*;
     use file::temporary::Folder;
+    use std::assert_matches;
     use std::io::Write;
 
     fn names(dir: &Path) -> Vec<String> {
@@ -300,7 +312,7 @@ mod tests {
             file.write_all(b"fir")?;
             Err(io::Error::other("the disk is full"))
         });
-        assert!(failed.is_err());
+        assert_matches!(failed, Err(_));
         assert!(names(&dir).is_empty(), "{:?}", names(&dir));
     }
 }

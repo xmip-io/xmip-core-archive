@@ -28,6 +28,9 @@
 //! and it is refused; the receipt's checksum, the metadata's and the
 //! SHA-256 of the bytes read must agree.
 
+use std::borrow::Cow;
+use std::fmt::Display;
+
 use crate::checksum::{self, sha256_hex};
 use crate::sidecar::Sidecar;
 use crate::{ArchiveError, ArchiveItem, ArchiveReceipt, layout, timestamp};
@@ -60,18 +63,19 @@ pub trait Named {
     /// The location a receipt carries for the object at `key`.
     fn location(&self, key: &str) -> String;
 
-    /// The key a receipt's location names.
+    /// The key a receipt's location names: the part of it after this
+    /// store's own beginning.
     ///
     /// # Errors
     /// The location is not one of this store's.
-    fn key(&self, location: &str) -> Result<String, ArchiveError>;
+    fn key<'a>(&self, location: &'a str) -> Result<&'a str, ArchiveError>;
 
     /// What a data type or an identifier becomes in a key. An object key
     /// holds any character, so by default it is kept as it is; a store
     /// whose names are file names makes it one (`layout::sanitize`), and
     /// two that become the same are refused by the metadata already there.
-    fn segment(&self, text: &str) -> String {
-        text.to_string()
+    fn segment<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        Cow::Borrowed(text)
     }
 }
 
@@ -141,6 +145,7 @@ pub fn archive(
         store.segment(text)
     })?;
     let meta = layout::meta_of(prefix, &key)?;
+    let location = store.location(&key);
     let claim = Sidecar {
         data_type: item.data_type,
         identifier: item.identifier,
@@ -150,22 +155,21 @@ pub fn archive(
     };
     if store.create(&meta, claim.to_toml().as_bytes())? == Created::Exists {
         let held = sidecar_at(store, &meta)?.ok_or_else(|| gone(store, &meta))?;
-        Claim::of(&claim).against(&Claim::of(&held), &store.location(&key))?;
+        Claim::of(&claim).against(&Claim::of(&held), &location)?;
     }
     if store.create(&key, &item.bytes)? == Created::Exists {
         let held = store.read(&key)?.ok_or_else(|| gone(store, &key))?;
         if sha256_hex(&held) != claim.checksum {
             return Err(ArchiveError {
                 message: format!(
-                    "{} holds bytes this archive did not write there: they are left as \
-                     they are and the item is refused",
-                    store.location(&key)
+                    "{location} holds bytes this archive did not write there: they are left as \
+                     they are and the item is refused"
                 ),
             });
         }
     }
     Ok(ArchiveReceipt {
-        location: store.location(&key),
+        location,
         checksum: Some(claim.checksum),
     })
 }
@@ -186,9 +190,9 @@ pub fn restore(
         message: format!("{} is not an item this archive completed", receipt.location),
     };
     let key = store.key(&receipt.location)?;
-    let meta = layout::meta_of(prefix, &key)?;
+    let meta = layout::meta_of(prefix, key)?;
     let sidecar = sidecar_at(store, &meta)?.ok_or_else(not_completed)?;
-    let bytes = store.read(&key)?.ok_or_else(not_completed)?;
+    let bytes = store.read(key)?.ok_or_else(not_completed)?;
     checksum::verify(receipt, Some(&sidecar.checksum), &bytes)?;
     Ok(ArchiveItem {
         data_type: sidecar.data_type,
@@ -204,14 +208,16 @@ fn sidecar_at(store: &impl Named, meta: &str) -> Result<Option<Sidecar>, Archive
     let Some(held) = store.read(meta)? else {
         return Ok(None);
     };
-    let foreign = |reason: String| ArchiveError {
+    let foreign = |reason: &dyn Display| ArchiveError {
         message: format!(
             "{} is not an archive's metadata: {reason}",
             store.location(meta)
         ),
     };
-    let text = String::from_utf8(held).map_err(|cause| foreign(cause.to_string()))?;
-    Sidecar::parse(&text).map(Some).map_err(foreign)
+    let text = String::from_utf8(held).map_err(|cause| foreign(&cause))?;
+    Sidecar::parse(&text)
+        .map(Some)
+        .map_err(|reason| foreign(&reason))
 }
 
 /// An object that was at `key` a moment ago, and is not: an archive never
@@ -230,6 +236,7 @@ fn gone(store: &impl Named, key: &str) -> ArchiveError {
 mod tests {
     use super::*;
     use crate::fixture::item;
+    use std::assert_matches;
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
 
@@ -275,18 +282,17 @@ mod tests {
             format!("memory://{key}")
         }
 
-        fn key(&self, location: &str) -> Result<String, ArchiveError> {
+        fn key<'a>(&self, location: &'a str) -> Result<&'a str, ArchiveError> {
             location
                 .strip_prefix("memory://")
-                .map(str::to_string)
                 .ok_or_else(|| ArchiveError::caused_by(format!("{location} is not memory's")))
         }
 
-        fn segment(&self, text: &str) -> String {
+        fn segment<'a>(&self, text: &'a str) -> Cow<'a, str> {
             if self.sanitizing.get() {
                 layout::sanitize(text)
             } else {
-                text.to_string()
+                Cow::Borrowed(text)
             }
         }
     }
@@ -450,7 +456,7 @@ mod tests {
             refused.message.contains("is not an archive's metadata"),
             "{refused}"
         );
-        assert!(store.read("retained/json/json#2").expect("read").is_none());
+        assert_matches!(store.read("retained/json/json#2").expect("read"), None);
     }
 
     #[test]

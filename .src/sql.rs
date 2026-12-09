@@ -20,6 +20,8 @@
 //! for a new row's id), the moment's form, and the connection — the
 //! server's transport technology, or the engine a file is opened with.
 
+use std::borrow::Cow;
+use std::fmt;
 use std::marker::PhantomData;
 use std::time::Duration;
 
@@ -41,7 +43,7 @@ pub const COLUMNS: &str = "data_type, identifier, bytes, metadata, archived_at";
 pub type Row = Vec<Option<String>>;
 
 /// Where a store connects and who it logs in as.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Server {
     /// `host:port`, or for a file-based engine the file as the path of a
     /// URI (`net::uri`): `/C:/xmip/archive.sqlite`.
@@ -52,6 +54,20 @@ pub struct Server {
     pub password: Option<String>,
     /// How long to wait on a server that stops mid-message.
     pub timeout: Option<Duration>,
+}
+
+/// Every field but the password, which is a secret: only whether there is
+/// one is shown.
+impl fmt::Debug for Server {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Server")
+            .field("address", &self.address)
+            .field("database", &self.database)
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "<secret>"))
+            .field("timeout", &self.timeout)
+            .finish()
+    }
 }
 
 /// What one SQL database does its own way: the dialect it speaks and how
@@ -165,40 +181,44 @@ pub fn select_sql<D: Database>(table: &str, id: u64) -> String {
     )
 }
 
-/// One row, the four columns in order, back into an item.
+/// One row, the four columns in order, back into an item: each cell moved
+/// into it, never copied.
 ///
 /// # Errors
 /// Where a column is missing or NULL, or the bytes column is not in the
 /// dialect's binary form.
-pub fn item_from_row<D: Database>(
-    row: &[Option<String>],
-    at: &str,
-) -> Result<ArchiveItem, ArchiveError> {
-    let column = |index: usize, name: &str| {
-        row.get(index)
-            .cloned()
-            .flatten()
-            .ok_or_else(|| ArchiveError {
-                message: format!("column {name} is missing or NULL in {at}"),
-            })
+pub fn item_from_row<D: Database>(row: Row, at: &str) -> Result<ArchiveItem, ArchiveError> {
+    let mut cells = row.into_iter();
+    let mut column = |name: &str| {
+        cells.next().flatten().ok_or_else(|| ArchiveError {
+            message: format!("column {name} is missing or NULL in {at}"),
+        })
     };
+    let data_type = column("data_type")?;
+    let identifier = column("identifier")?;
+    let bytes = D::DIALECT
+        .bytes_of(&column("bytes")?)
+        .ok_or_else(|| ArchiveError {
+            message: format!("column bytes in {at} is not in {}'s binary form", D::SCHEME),
+        })?;
+    let metadata = metadata::decode(&column("metadata")?);
     Ok(ArchiveItem {
-        data_type: column(0, "data_type")?,
-        identifier: column(1, "identifier")?,
-        bytes: D::DIALECT
-            .bytes_of(&column(2, "bytes")?)
-            .ok_or_else(|| ArchiveError {
-                message: format!("column bytes in {at} is not in {}'s binary form", D::SCHEME),
-            })?,
-        metadata: metadata::decode(&column(3, "metadata")?),
+        data_type,
+        identifier,
+        bytes,
+        metadata,
     })
 }
 
 /// An archive that keeps items as rows of one table on one server, the
 /// server's ways its [`Database`]'s.
+#[derive(Debug)]
 pub struct SqlArchive<D> {
     server: Server,
-    table: String,
+    /// What every receipt of this store shares, up to its table:
+    /// `<scheme>://<server>/<database>/`, written once.
+    prefix: String,
+    table: Cow<'static, str>,
     dialect: PhantomData<fn() -> D>,
 }
 
@@ -211,15 +231,18 @@ impl<D: Database> SqlArchive<D> {
         database: impl Into<String>,
         user: impl Into<String>,
     ) -> Self {
+        let server = Server {
+            address: address.into(),
+            database: database.into(),
+            user: user.into(),
+            password: None,
+            timeout: None,
+        };
+        let prefix = format!("{}://{}/{}/", D::SCHEME, server.address, server.database);
         Self {
-            server: Server {
-                address: address.into(),
-                database: database.into(),
-                user: user.into(),
-                password: None,
-                timeout: None,
-            },
-            table: DEFAULT_TABLE.to_string(),
+            server,
+            prefix,
+            table: Cow::Borrowed(DEFAULT_TABLE),
             dialect: PhantomData,
         }
     }
@@ -234,7 +257,7 @@ impl<D: Database> SqlArchive<D> {
     /// The table to write to, `audit.archive` say.
     #[must_use]
     pub fn with_table(mut self, table: impl Into<String>) -> Self {
-        self.table = table.into();
+        self.table = Cow::Owned(table.into());
         self
     }
 
@@ -245,19 +268,8 @@ impl<D: Database> SqlArchive<D> {
         self
     }
 
-    /// What every receipt of this store shares, up to its table:
-    /// `<scheme>://<server>/<database>/`.
-    fn prefix(&self) -> String {
-        format!(
-            "{}://{}/{}/",
-            D::SCHEME,
-            self.server.address,
-            self.server.database
-        )
-    }
-
     fn location(&self, id: &str) -> String {
-        format!("{}{}?id={id}", self.prefix(), self.table)
+        format!("{}{}?id={id}", self.prefix, self.table)
     }
 }
 
@@ -283,16 +295,16 @@ impl<D: Database> ArchiveStore for SqlArchive<D> {
 
     fn restore(&self, receipt: &ArchiveReceipt) -> Result<ArchiveItem, ArchiveError> {
         let (table, id) = location::table_row(D::SCHEME, &receipt.location)?;
-        if !receipt.location.starts_with(&self.prefix()) {
+        if !receipt.location.starts_with(self.prefix.as_str()) {
             return Err(ArchiveError {
-                message: format!("{} is not a receipt of {}", receipt.location, self.prefix()),
+                message: format!("{} is not a receipt of {}", receipt.location, self.prefix),
             });
         }
         let mut connection = D::connect(&self.server)?;
         D::prepare(&mut connection, table)?;
         let rows = D::select(&mut connection, &select_sql::<D>(table, id))?;
         D::close(connection)?;
-        let first = rows.first().ok_or_else(|| ArchiveError {
+        let first = rows.into_iter().next().ok_or_else(|| ArchiveError {
             message: format!("no row at {}", receipt.location),
         })?;
         item_from_row::<D>(first, &receipt.location)
@@ -303,6 +315,7 @@ impl<D: Database> ArchiveStore for SqlArchive<D> {
 mod tests {
     use super::*;
     use crate::fixture::item;
+    use std::assert_matches;
     use std::cell::RefCell;
 
     thread_local! {
@@ -326,7 +339,7 @@ mod tests {
             Ok(())
         }
         fn select((): &mut (), sql: &str) -> Result<Vec<Row>, ArchiveError> {
-            SENT.with(|sent| sent.borrow_mut().push(sql.to_string()));
+            SENT.with_borrow_mut(|sent| sent.push(sql.to_string()));
             let held = item("json#1");
             Ok(if sql.starts_with("INSERT") {
                 vec![vec![Some("41".to_string())]]
@@ -373,7 +386,7 @@ mod tests {
         );
         assert_eq!(receipt.checksum, None);
         assert_eq!(store.restore(&receipt).expect("restore"), item("json#1"));
-        let sent = SENT.with(|sent| sent.borrow().clone());
+        let sent = SENT.with_borrow(Vec::clone);
         assert_eq!(sent.len(), 2);
         assert!(sent[0].starts_with("INSERT INTO \"audit\".\"archive\" "));
         assert_eq!(
@@ -385,7 +398,7 @@ mod tests {
     #[test]
     fn a_refused_login_a_foreign_receipt_and_a_missing_row_are_errors() {
         let store = SqlArchive::<Plain>::new("h", "d", "u").with_password("wrong");
-        assert!(store.archive(item("x")).is_err());
+        assert_matches!(store.archive(item("x")), Err(_));
         let store = SqlArchive::<Plain>::new("h", "d", "u");
         for location in ["aws-s3://b/k", "plain://h/d/archive", "plain://h/d?id=1"] {
             let receipt = ArchiveReceipt {
@@ -423,18 +436,18 @@ mod tests {
             Some("\\x706c61696e".to_string()),
             Some(metadata::encode(&pairs)),
         ];
-        let restored = item_from_row::<Plain>(&row, "here").expect("row");
+        let restored = item_from_row::<Plain>(row, "here").expect("row");
         assert_eq!(restored.identifier, "it's #1");
         assert_eq!(restored.bytes, b"plain");
         assert_eq!(restored.metadata, pairs);
-        let short = [Some("json".to_string())];
-        let failure = item_from_row::<Plain>(&short, "here").expect_err("missing");
+        let short = vec![Some("json".to_string())];
+        let failure = item_from_row::<Plain>(short, "here").expect_err("missing");
         assert_eq!(
             failure.message,
             "column identifier is missing or NULL in here"
         );
-        let null = [None, Some("x".to_string())];
-        let failure = item_from_row::<Plain>(&null, "here").expect_err("NULL");
+        let null = vec![None, Some("x".to_string())];
+        let failure = item_from_row::<Plain>(null, "here").expect_err("NULL");
         assert!(failure.message.contains("data_type"), "{failure}");
         assert_eq!(first_cell(Vec::new()), None);
         assert_eq!(first_cell(vec![vec![None]]), None);

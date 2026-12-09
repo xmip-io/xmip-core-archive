@@ -12,7 +12,11 @@
 //! created first, as the claim (`crate::named`): an archive repeated finds
 //! in it which item holds the name, and a restore which bytes it holds.
 
-use codec::toml::{quote, unquote, unquote_prefix};
+use std::error::Error;
+use std::fmt;
+
+use codec::CodecError;
+use codec::toml::{quote_into, unquote, unquote_prefix};
 
 /// What the sidecar records.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,24 +67,24 @@ impl Sidecar {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let at = |reason: &str| format!("line {}: {reason}", index + 1);
+            let at = |reason: Unread<'_>| format!("line {}: {reason}", index + 1);
             if let Some(name) = line.strip_circumfix('[', ']') {
                 table = match name.trim() {
                     "item" => "item",
                     "metadata" => "metadata",
-                    other => return Err(at(&format!("unknown table [{other}]"))),
+                    other => return Err(at(Unread::Table(other))),
                 };
                 continue;
             }
-            let (key, value) = pair(line).map_err(|reason| at(&reason))?;
+            let (key, value) = pair(line).map_err(at)?;
             match (table, key.as_str()) {
                 ("item", "data_type") => data_type = Some(value),
                 ("item", "identifier") => identifier = Some(value),
                 ("item", "archived_at") => archived_at = Some(value),
                 ("item", "checksum") => checksum = Some(value),
-                ("item", other) => return Err(at(&format!("unknown item key {other}"))),
+                ("item", other) => return Err(at(Unread::ItemKey(other))),
                 ("metadata", _) => metadata.push((key, value)),
-                _ => return Err(at("a pair before any table")),
+                _ => return Err(at(Unread::BeforeAnyTable)),
             }
         }
         Ok(Self {
@@ -93,37 +97,75 @@ impl Sidecar {
     }
 }
 
+/// `key = "value"` and a newline at the end of `text`, each quoted straight
+/// into it.
 fn push_pair(text: &mut String, key: &str, value: &str) {
-    text.push_str(&quote(key));
+    quote_into(text, key);
     text.push_str(" = ");
-    text.push_str(&quote(value));
+    quote_into(text, value);
     text.push('\n');
+}
+
+/// Why a line of a sidecar is not read: said after its line's number.
+#[derive(Debug)]
+enum Unread<'a> {
+    /// A table other than `[item]` and `[metadata]`.
+    Table(&'a str),
+    /// A key `[item]` does not have.
+    ItemKey(&'a str),
+    /// A pair above both tables.
+    BeforeAnyTable,
+    /// A bare key holding more than letters, digits, `_` and `-`.
+    NotAKey(&'a str),
+    /// A key with no `=` after it.
+    NoValue,
+    /// A quoted key or a value that is not a basic string.
+    Quoted(CodecError),
+}
+
+impl fmt::Display for Unread<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Table(name) => write!(f, "unknown table [{name}]"),
+            Self::ItemKey(key) => write!(f, "unknown item key {key}"),
+            Self::BeforeAnyTable => f.write_str("a pair before any table"),
+            Self::NotAKey(key) => write!(f, "{key} is not a key"),
+            Self::NoValue => f.write_str("not a key = value pair"),
+            Self::Quoted(cause) => fmt::Display::fmt(cause, f),
+        }
+    }
+}
+
+impl Error for Unread<'_> {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Quoted(cause) => Some(cause),
+            _ => None,
+        }
+    }
 }
 
 /// A `key = "value"` line: the key quoted, which is what this crate writes
 /// and may hold `=`, or bare.
-fn pair(line: &str) -> Result<(String, String), String> {
+fn pair(line: &str) -> Result<(String, String), Unread<'_>> {
     let (key, rest) = if line.starts_with('"') {
-        unquote_prefix(line).map_err(|error| error.to_string())?
+        unquote_prefix(line).map_err(Unread::Quoted)?
     } else {
         let end = line
             .find(|c: char| c == '=' || c.is_whitespace())
             .unwrap_or(line.len());
-        let key = &line[..end];
+        let (key, rest) = line.split_at(end);
         let bare = !key.is_empty()
             && key
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
         if !bare {
-            return Err(format!("{key} is not a key"));
+            return Err(Unread::NotAKey(key));
         }
-        (key.to_string(), &line[end..])
+        (key.to_owned(), rest)
     };
-    let value = rest
-        .trim_start()
-        .strip_prefix('=')
-        .ok_or("not a key = value pair")?;
-    let value = unquote(value.trim()).map_err(|error| error.to_string())?;
+    let value = rest.trim_start().strip_prefix('=').ok_or(Unread::NoValue)?;
+    let value = unquote(value.trim()).map_err(Unread::Quoted)?;
     Ok((key, value))
 }
 

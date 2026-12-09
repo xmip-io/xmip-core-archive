@@ -18,13 +18,18 @@ use crate::ArchiveError;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Directory {
     root: PathBuf,
+    /// What every receipt of this root shares, `file:///<root>/`, written
+    /// once here rather than at each receipt written or read.
+    prefix: String,
 }
 
 impl Directory {
     /// The directory at `root`; nothing is made until an item is written.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        let root = root.into();
+        let prefix = format!("file://{}/", net::uri::path_of(&root));
+        Self { root, prefix }
     }
 
     /// The file `key` names under the root: its `/`-separated segments.
@@ -33,7 +38,9 @@ impl Directory {
     /// A segment is empty, `.` or `..`, or holds a `\` or a `:`: the key
     /// names no file under the root.
     pub fn path_of(&self, key: &str) -> Result<PathBuf, ArchiveError> {
-        let mut path = self.root.clone();
+        // Sized for the whole path, so no segment pushed grows it.
+        let mut path = PathBuf::with_capacity(self.root.as_os_str().len() + 1 + key.len());
+        path.push(&self.root);
         for segment in key.split('/') {
             if segment.is_empty()
                 || segment == "."
@@ -52,7 +59,7 @@ impl Directory {
     /// The location a receipt carries for the file at `key`.
     #[must_use]
     pub fn location(&self, key: &str) -> String {
-        format!("{}{key}", self.prefix())
+        [self.prefix.as_str(), key].concat()
     }
 
     /// The key a receipt's location names.
@@ -62,7 +69,7 @@ impl Directory {
     /// under it ([`Directory::path_of`]).
     pub fn key<'a>(&self, location: &'a str) -> Result<&'a str, ArchiveError> {
         let key = location
-            .strip_prefix(&self.prefix())
+            .strip_prefix(self.prefix.as_str())
             .ok_or_else(|| ArchiveError {
                 message: format!(
                     "{location} is not a receipt of the archive at {}",
@@ -71,11 +78,6 @@ impl Directory {
             })?;
         self.path_of(key)?;
         Ok(key)
-    }
-
-    /// What every receipt of this root shares: `file:///<root>/`.
-    fn prefix(&self) -> String {
-        format!("file://{}/", net::uri::path_of(&self.root))
     }
 }
 
