@@ -42,7 +42,7 @@ fn the_first_write_into_a_full_directory_waits_for_no_sweep() {
     // Each write's own share, the processor time it took outside its syncs
     // and its file system calls (`xcore::spent`, the millisecond rule's
     // measure), and its time by the clock.
-    let timed = |name: String| {
+    let timed = |name: &str| {
         let spent = Spent::begin();
         let began = Instant::now();
         let created = {
@@ -52,9 +52,9 @@ fn the_first_write_into_a_full_directory_waits_for_no_sweep() {
         assert_eq!(created.expect("created"), Created::Created);
         (spent.own(Duration::ZERO), began.elapsed())
     };
-    let (first, first_clock) = timed("first".to_string());
+    let (first, first_clock) = timed("first");
     let others: Vec<(Duration, Duration)> = (0..OTHERS)
-        .map(|other| timed(format!("other-{other}")))
+        .map(|other| timed(&format!("other-{other}")))
         .collect();
     let slowest = others.iter().map(|(own, _)| *own).max().expect("others");
     let slowest_clock = others

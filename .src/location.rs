@@ -34,8 +34,11 @@ pub fn table_row<'a>(scheme: &str, location: &'a str) -> Result<(&'a str, u64), 
         .strip_prefix("id=")
         .and_then(|digits| digits.parse().ok())
         .ok_or_else(malformed)?;
-    match path.rsplitn(3, '/').collect::<Vec<_>>().as_slice() {
-        [table, database, _] if !table.is_empty() && !database.is_empty() => Ok((table, id)),
+    let mut segments = path.rsplitn(3, '/');
+    match (segments.next(), segments.next(), segments.next()) {
+        (Some(table), Some(database), Some(_)) if !table.is_empty() && !database.is_empty() => {
+            Ok((table, id))
+        }
         _ => Err(malformed()),
     }
 }

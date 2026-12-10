@@ -6,6 +6,8 @@
 //! store's, the Parquet archive's and the SQL script archive's restore). A
 //! database store answers `None`; its row id is its integrity.
 
+use std::fmt;
+
 use codec::hex;
 
 use crate::{ArchiveError, ArchiveReceipt};
@@ -32,7 +34,11 @@ pub fn verify(
     if receipted == actual && kept.is_none_or(|kept| kept == actual) {
         return Ok(());
     }
-    let kept = kept.map_or_default(|kept| format!(", the metadata {kept}"));
+    // What the store kept, said where it kept one, in the one message.
+    let kept = fmt::from_fn(|f| match kept {
+        Some(kept) => write!(f, ", the metadata {kept}"),
+        None => Ok(()),
+    });
     Err(ArchiveError {
         message: format!(
             "checksum mismatch at {}: the receipt says {receipted}{kept}, the bytes {actual}",
