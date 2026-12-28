@@ -51,7 +51,9 @@ pub fn sanitize(segment: &str) -> Cow<'_, str> {
 /// store — itself in an object key, a safe file name in a directory.
 ///
 /// # Errors
-/// The data type begins with `.`, where the metadata is laid out.
+/// The data type begins with `.`, where the metadata is laid out; or a
+/// segment of the identifier is `.` or `..`, which names another key at a
+/// store or a proxy that resolves it.
 pub fn item_key(
     prefix: &str,
     data_type: &str,
@@ -71,10 +73,16 @@ pub fn item_key(
     } else {
         Cow::Borrowed(data_type)
     };
-    Ok(under(
-        prefix,
-        &[&segment(&data_type), "/", &segment(identifier)],
-    ))
+    let named = segment(identifier);
+    if codec::percent::climbs(&named) {
+        return Err(ArchiveError {
+            message: format!(
+                "the identifier {identifier:?} has a segment that is '.' or '..', which names \
+                 another item's key: it is refused"
+            ),
+        });
+    }
+    Ok(under(prefix, &[&segment(&data_type), "/", &named]))
 }
 
 /// The key for the metadata of the item whose bytes are at `key`:
@@ -172,6 +180,19 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[test]
+    fn an_identifier_that_climbs_is_refused_as_a_key_and_a_safe_file_name() {
+        for climbing in ["..", "../json/n", "a/../../.meta/n", "a/."] {
+            let refused = item_key("retained", "json", climbing, kept).expect_err(climbing);
+            assert!(refused.message.contains("'..'"), "{refused}");
+            item_key("retained", "json", climbing, sanitize).expect(climbing);
+        }
+        assert_eq!(
+            item_key("retained", "json", "a..b/.c", kept).expect("dots inside"),
+            "retained/json/a..b/.c"
+        );
     }
 
     #[test]
