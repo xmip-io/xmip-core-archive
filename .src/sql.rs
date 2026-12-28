@@ -360,6 +360,20 @@ mod tests {
     }
 
     #[test]
+    fn a_server_is_printed_without_its_password() {
+        let server = Server {
+            address: "h:5432".to_string(),
+            database: "d".to_string(),
+            user: "xmip".to_string(),
+            password: Some("s3cret".to_string()),
+            timeout: None,
+        };
+        let printed = format!("{server:?}");
+        assert!(printed.contains("xmip"), "{printed}");
+        assert!(!printed.contains("s3cret"), "{printed}");
+    }
+
+    #[test]
     fn the_statements_are_the_dialects_and_the_table_is_quoted_by_segment() {
         let sql = insert_sql::<Plain>("Archive", &item("a"), "then");
         assert_eq!(

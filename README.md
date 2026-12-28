@@ -6,9 +6,9 @@ metadata pairs — and answers an `ArchiveReceipt` it restores the item from.
 The store keeps it, the archive owner decides what becomes of it, and Xmip
 never deletes (ADR-0040). Archive moves already-retained data on a schedule
 and no Message waits for it, which is why it is an Operation and retention
-is not (`doc/architecture/repository-model.md` section 1). No node archives
-yet: the System Tests drive retention and archive on a simulated clock
-([built, not in the assembled service](../../../../doc/architecture/estate-map.md#retention-archiving)).
+is not (`doc/architecture/repository-model.md` section 1). A node with
+the Storage role archives its audit once kept its retention window, in the file
+archive ([built, in the assembled service](../../../../doc/architecture/estate-map.md#retention-archiving)).
 
 Each store is a technology mounted under this repository, and
 `architecture.toml` names them: `file` and `parquet` on a file system,
