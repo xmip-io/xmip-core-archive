@@ -149,7 +149,7 @@ mod tests {
         };
         assert_eq!(at("retained", "json", "a#1"), "retained/json/a#1");
         assert_eq!(at("/retained/", "json", "a/b"), "retained/json/a/b");
-        assert_eq!(at("", "text/plain", "n"), "text_plain/n");
+        assert_eq!(at("", codec::mime::PLAIN_TEXT, "n"), "text_plain/n");
         assert_eq!(
             item_key("", "json", "a#1", sanitize).expect("laid out"),
             "json/a_1"

@@ -495,7 +495,7 @@ mod tests {
             "{refused}"
         );
         let typed = ArchiveItem {
-            data_type: "text/plain".to_string(),
+            data_type: codec::mime::PLAIN_TEXT.to_string(),
             ..item("n")
         };
         archive(&store, "", typed).expect("text/plain");
