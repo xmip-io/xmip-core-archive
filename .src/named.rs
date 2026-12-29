@@ -90,6 +90,16 @@ pub struct Claim<'a> {
 }
 
 impl<'a> Claim<'a> {
+    /// The claim `item` makes, `checksum` the SHA-256 of its bytes.
+    #[must_use]
+    pub fn on(item: &'a ArchiveItem, checksum: &'a str) -> Self {
+        Self {
+            data_type: &item.data_type,
+            identifier: &item.identifier,
+            checksum,
+        }
+    }
+
     /// The claim a sidecar records.
     #[must_use]
     pub fn of(sidecar: &'a Sidecar) -> Self {

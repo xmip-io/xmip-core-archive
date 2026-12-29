@@ -197,25 +197,35 @@ fn is_marked(name: &str) -> bool {
 }
 
 /// `path` created new and held, and its directory with it where that is
-/// not there yet, each directory made synced into the one it is in.
+/// not there yet.
 fn opened(path: &Path) -> io::Result<File> {
     match held::create(path) {
         Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
             let Some(directory) = path.parent() else {
                 return Err(missing);
             };
-            let made: Vec<&Path> = directory
-                .ancestors()
-                .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.is_dir())
-                .collect();
-            fs::create_dir_all(directory)?;
-            for directory in made.iter().rev() {
-                on_sync(|| synced::directory(directory))?;
-            }
+            directories(directory)?;
             held::create(path)
         }
         opened => opened,
     }
+}
+
+/// `directory` made, with each above it that is not there yet, and each one
+/// made synced into the one it is in.
+///
+/// # Errors
+/// The file system refused one, or its sync.
+pub fn directories(directory: &Path) -> io::Result<()> {
+    let made: Vec<&Path> = directory
+        .ancestors()
+        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.is_dir())
+        .collect();
+    fs::create_dir_all(directory)?;
+    for directory in made.iter().rev() {
+        on_sync(|| synced::directory(directory))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
