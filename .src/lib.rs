@@ -38,6 +38,7 @@ pub mod whole;
 
 use std::error::Error;
 use std::fmt;
+use std::path::Path;
 
 /// One retained item on its way to the archive: what it is, which one it
 /// is, its bytes, and the pairs an integration attached to it.
@@ -71,6 +72,13 @@ impl ArchiveError {
     pub fn caused_by(cause: impl fmt::Display) -> Self {
         Self {
             message: cause.to_string(),
+        }
+    }
+
+    /// An error saying what `cause` says of the file or folder at `path`.
+    pub fn at(path: &Path, cause: impl fmt::Display) -> Self {
+        Self {
+            message: format!("{}: {cause}", path.display()),
         }
     }
 }
